@@ -1,0 +1,21 @@
+name: observability
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  validate-configs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Compose validation
+        run: |
+          docker compose -p logging -f deployments/compose/docker-compose.core.yml config >/dev/null
+          docker compose -p logging -f deployments/compose/docker-compose.core.yml -f deployments/compose/docker-compose.observability.yml config >/dev/null
+          docker compose -p logging -f deployments/compose/docker-compose.core.yml -f deployments/compose/docker-compose.observability.yml -f deployments/compose/docker-compose.full.yml config >/dev/null
+      - name: Prometheus rules check
+        run: docker run --rm -v "$PWD/deployments/prometheus:/etc/prometheus" prom/prometheus:v3.2.1 --config.file=/etc/prometheus/prometheus.yaml --check-config
+      - name: Dashboards JSON check
+        run: python3 -c "import json,glob; [json.load(open(f)) for f in glob.glob('deployments/grafana/dashboards/*.json')]; print('dashboards OK')"

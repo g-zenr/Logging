@@ -1,0 +1,32 @@
+name: backend
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: docker/setup-buildx-action@b5ca514318bd6ebac0fb2a19d61fcb0f249ca39 # v3.10.0
+      - name: Build + vet + unit tests (dockerized Go)
+        run: |
+          docker run --rm -v "$PWD:/app" -w /app \
+            -e GOFLAGS=-mod=mod -e GOCACHE=/tmp/gocache -e GOTMPDIR=/tmp \
+            golang:1.27-alpine sh -c "go build ./... && go vet ./... && go test ./internal/... ./tests/..."
+      - name: Migration validation (disposable Postgres)
+        run: |
+          docker rm -f logging-ci-pg >/dev/null 2>&1 || true
+          docker run -d --name logging-ci-pg -e POSTGRES_PASSWORD=test -e POSTGRES_DB=logging -p 55433:5432 postgres:17 >/dev/null
+          for i in $(seq 1 30); do docker exec logging-ci-pg pg_isready -U postgres >/dev/null 2>&1 && break; sleep 1; done
+          docker run --rm -v "$PWD:/app" -w /app --network host \
+            -e GOFLAGS=-mod=mod -e GOCACHE=/tmp/gocache -e GOTMPDIR=/tmp \
+            -e DATABASE_URL="postgres://postgres:test@localhost:55433/logging?sslmode=disable" \
+            -e DATABASE_MIGRATION_URL="postgres://postgres:test@localhost:55433/logging?sslmode=disable" \
+            -e APP_ENV=development \
+            golang:1.27-alpine sh -c "go run ./cmd/migrate -command up && go test -count=1 ./tests/..."
+          docker rm -f logging-ci-pg >/dev/null 2>&1 || true
+      - name: OpenAPI validation
+        run: npx --yes @apidevtools/swagger-cli validate api/openapi.yaml

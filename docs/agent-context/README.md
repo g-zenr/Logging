@@ -1,0 +1,16 @@
+# Agent context index
+- PROJECT_STATE.md — current phase states + evidence
+- SYSTEM_MAP.md — modules, ports, data flow
+- CODE_MAP.md — where each requirement lives
+- DEPENDENCY_MAP.md — deps, pins, images
+- SSO_CONTRACT.md — symlink to ../integration/SSO_CONTRACT.md content (copy kept in sync)
+- SECURITY_INVARIANTS.md — non-negotiable rules
+- APPLICATION_ISOLATION.md — namespace + enforcement points
+- EVENT_CLASSIFICATION.md — categories + delivery classes
+- RELIABILITY_GUARANTEES.md — what is/isn't guaranteed
+- DATABASE_MAP.md — schema, roles, RLS
+- TELEMETRY_ROUTING.md — Alloy/Loki/Tempo/Mimir tenancy
+- IMPLEMENTATION_STATUS.md — phase tracker (source of truth)
+- VERIFICATION_STATUS.md — evidence log
+- KNOWN_LIMITATIONS.md — honest gaps
+- NEXT_STEPS.md — next executable actions

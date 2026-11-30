@@ -1,0 +1,16 @@
+# Code map (requirement → file → test)
+- Envelope validation → internal/events/events.go → events_test.go
+- JWT/JWKS + ID rejection → internal/auth/{auth,jwks,testfixture}.go → auth_test.go
+- Scope enforcement → internal/authorization/authorization.go → authorization_test.go
+- Namespace hierarchy → internal/namespace/namespace.go
+- Redaction → internal/redaction/redaction.go → redaction_test.go
+- Hash chain → internal/integrity/integrity.go → integrity_test.go
+- Persistence/idempotency/outbox insert → internal/store/store.go → tests/integration
+- Outbox claim/complete/fail/replay → internal/delivery/delivery.go → tests/integration
+- Worker loop → internal/worker/worker.go
+- HTTP routes/auth/ingest/query → internal/httpapi/{server,handlers,retention_export}.go
+- SSO authorize → internal/sso/client.go
+- Quotas → internal/quotas/quotas.go → quotas_test.go
+- Telemetry → internal/telemetry/telemetry.go
+- Entrypoints → cmd/{api,worker,migrate,admin}/main.go
+- Schema → migrations/0001..0005
