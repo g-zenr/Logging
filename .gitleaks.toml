@@ -1,0 +1,15 @@
+title = "logging gitleaks config"
+
+[allowlist]
+paths = [
+  ".env.example",
+  "docs/",
+  "examples/",
+  "sdk/",
+  "deployments/",
+  "api/",
+  "tests/",
+]
+regexes = [
+  "(?i)(change-me|example|placeholder|configured-by-sso|test-only|dev-only)",
+]

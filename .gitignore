@@ -1,0 +1,11 @@
+.env
+.env.local
+.env.*.local
+*.log
+bin/
+tmp/
+data/
+node_modules/
+.DS_Store
+Thumbs.db
+
