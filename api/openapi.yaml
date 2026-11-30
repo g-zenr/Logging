@@ -1,0 +1,174 @@
+openapi: 3.1.0
+info:
+  title: Logging Platform API
+  version: 0.1.0
+  description: >
+    Centralized logging, audit, activity, security and business event platform.
+    All routes require a Bearer access token (SSO/Supabase Auth). Default-deny:
+    permission + organization/application/environment scope required.
+servers:
+  - url: http://localhost:8081
+    description: Local development
+security:
+  - bearerAuth: []
+paths:
+  /health/live:
+    get:
+      summary: Liveness probe
+      security: []
+      responses:
+        "200": {description: alive}
+  /health/ready:
+    get:
+      summary: Readiness probe
+      security: []
+      responses:
+        "200": {description: ready}
+        "503": {description: dependency unavailable}
+  /version:
+    get:
+      summary: Build version
+      security: []
+      responses:
+        "200": {description: version}
+  /v1/logs:
+    post:
+      summary: Ingest one operational log
+      x-permission: logging:logs:write
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: "#/components/schemas/Event"}}
+      responses:
+        "202": {description: accepted}
+        "400": {description: invalid}
+        "403": {description: denied}
+    get:
+      summary: Query operational logs
+      x-permission: logging:logs:read
+      parameters: [{$ref: "#/components/parameters/Org"}, {$ref: "#/components/parameters/App"}, {$ref: "#/components/parameters/Env"}, {$ref: "#/components/parameters/Cursor"}, {$ref: "#/components/parameters/Limit"}]
+      responses:
+        "200": {description: page}
+  /v1/logs/batch:
+    post:
+      summary: Ingest a batch (1..500, partial acceptance with per-event results)
+      x-permission: logging:logs:write
+      responses:
+        "207": {description: multi-status per-event results}
+  /v1/activity/events:
+    post:
+      summary: Record one activity event
+      x-permission: logging:activity:write
+      responses: {"202": {description: accepted}}
+    get:
+      summary: Query activity events
+      x-permission: logging:activity:read
+      responses: {"200": {description: page}}
+  /v1/activity/events/batch:
+    post:
+      summary: Batch activity ingest
+      x-permission: logging:activity:write
+      responses: {"207": {description: multi-status}}
+  /v1/audit/events:
+    post:
+      summary: Record one audit event (append-only)
+      x-permission: logging:audit:write
+      responses: {"202": {description: accepted}}
+    get:
+      summary: Query audit events
+      x-permission: logging:audit:read
+      responses: {"200": {description: page}}
+  /v1/audit/events/batch:
+    post:
+      summary: Batch audit ingest
+      x-permission: logging:audit:write
+      responses: {"207": {description: multi-status}}
+  /v1/security/events:
+    post:
+      summary: Record one security event
+      x-permission: logging:security:write
+      responses: {"202": {description: accepted}}
+    get:
+      summary: Query security events
+      x-permission: logging:security:read
+      responses: {"200": {description: page}}
+  /v1/business/events:
+    post:
+      summary: Record one business event
+      x-permission: logging:business:write
+      responses: {"202": {description: accepted}}
+    get:
+      summary: Query business events
+      x-permission: logging:business:read
+      responses: {"200": {description: page}}
+  /v1/audit/integrity/verify:
+    post:
+      summary: Verify integrity checkpoint for a scope stream
+      x-permission: logging:audit:integrity:verify
+      responses: {"200": {description: verification result}}
+  /v1/retention/policies:
+    get:
+      summary: List retention policies
+      responses: {"200": {description: policies}}
+  /v1/retention/dry-run:
+    post:
+      summary: Retention dry run (never destructive)
+      responses: {"200": {description: counts}}
+  /v1/exports:
+    post:
+      summary: Create scoped export job
+      responses: {"202": {description: job created}}
+    get:
+      summary: List exports
+      responses: {"200": {description: jobs}}
+  /v1/delivery/status:
+    get:
+      summary: Outbox status
+      x-permission: logging:admin
+      responses: {"200": {description: status}}
+  /v1/delivery/dead-letters:
+    get:
+      summary: List dead letters
+      x-permission: logging:admin
+      responses: {"200": {description: dead letters}}
+components:
+  securitySchemes:
+    bearerAuth: {type: http, scheme: bearer, bearerFormat: JWT}
+  parameters:
+    Org: {name: organization_id, in: query, required: true, schema: {type: string}}
+    App: {name: application_id, in: query, required: true, schema: {type: string}}
+    Env: {name: environment, in: query, required: false, schema: {type: string}}
+    Cursor: {name: cursor, in: query, required: false, schema: {type: string}}
+    Limit: {name: limit, in: query, required: false, schema: {type: integer, maximum: 200}}
+  schemas:
+    Event:
+      type: object
+      required: [organization_id, application_id, environment, event_type, occurred_at]
+      properties:
+        schema_version: {type: string, default: "1.0"}
+        event_id: {type: string, format: uuid}
+        occurred_at: {type: string, format: date-time}
+        organization_id: {type: string}
+        application_id: {type: string}
+        environment: {type: string}
+        service: {type: string}
+        instance: {type: string}
+        severity: {type: string, enum: [TRACE, DEBUG, INFO, WARN, ERROR, FATAL]}
+        event_type: {type: string}
+        message: {type: string}
+        actor: {type: object, properties: {id: {type: string}, type: {type: string, enum: [user, service, system]}}}
+        resource: {type: object, properties: {type: {type: string}, id: {type: string}}}
+        outcome: {type: string, enum: [success, failure, denied, unknown]}
+        correlation_id: {type: string}
+        trace_id: {type: string}
+        span_id: {type: string}
+        attributes: {type: object, additionalProperties: true}
+    Error:
+      type: object
+      required: [title, status]
+      properties:
+        type: {type: string}
+        title: {type: string}
+        status: {type: integer}
+        detail: {type: string}
+        instance: {type: string}
