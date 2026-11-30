@@ -1,0 +1,20 @@
+{
+  "title": "Audit Integrity & Delivery",
+  "uid": "logging-audit-delivery",
+  "tags": ["logging", "audit", "delivery"],
+  "timezone": "utc",
+  "panels": [
+    {
+      "title": "Queue backlog",
+      "type": "timeseries",
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{"expr": "logging_queue_pending"}]
+    },
+    {
+      "title": "Dead letters",
+      "type": "stat",
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{"expr": "logging_dead_letters_total"}]
+    }
+  ]
+}

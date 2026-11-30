@@ -1,0 +1,18 @@
+multitenancy_enabled: true
+server: {http_listen_port: 9009, grpc_listen_port: 9095}
+ingester:
+  ring: {kvstore: {store: inmemory}, replication_factor: 1}
+blocks_storage:
+  backend: filesystem
+  filesystem: {dir: /data/blocks}
+  tsdb: {dir: /data/tsdb}
+compactor:
+  data_dir: /data/compactor
+  sharding_ring: {kvstore: {store: inmemory}}
+store_gateway:
+  sharding_ring: {replication_factor: 1}
+limits:
+  max_global_series_per_user: 100000
+  ingestion_rate: 50000
+  max_label_names_per_series: 20
+  max_label_name_length: 128

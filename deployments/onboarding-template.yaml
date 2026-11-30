@@ -1,0 +1,31 @@
+application:
+  id: example-app
+  display_name: Example Application
+
+environments:
+  - development
+  - staging
+  - production
+
+authentication:
+  authority: sso
+  resource_audience: configured-by-sso
+  client_reference: configured-by-sso
+
+logging:
+  application_logs: true
+  audit_events: true
+  activity_events: true
+  security_events: true
+  business_events: true
+
+telemetry:
+  logs: true
+  metrics: true
+  traces: true
+
+retention:
+  application_days: 30
+  activity_days: 90
+  audit_days: 365
+  security_days: 365

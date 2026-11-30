@@ -1,0 +1,7 @@
+# Per-tenant overrides: low-cardinality discipline enforced here.
+# Fields must match the Loki runtime-config Limits schema (verified by boot).
+overrides:
+  "org001|erp|production":
+    ingestion_rate_mb: 8
+    ingestion_burst_size_mb: 12
+    max_query_parallelism: 8

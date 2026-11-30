@@ -1,0 +1,34 @@
+groups:
+  - name: logging-platform
+    interval: 30s
+    rules:
+      - alert: LoggingAPIDown
+        expr: up{job="logging-api"} == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations: {summary: "Logging API unavailable"}
+      - alert: DeliveryQueueBacklog
+        expr: logging_queue_pending > 1000
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "Outbox backlog growing"}
+      - alert: DeadLettersAccumulating
+        expr: increase(logging_dead_letters_total[15m]) > 0
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "Dead letters need replay review"}
+      - alert: HighErrorRate
+        expr: rate(logging_ingested_total{category="log"}[5m]) > 0 and rate(logging_rejected_total[5m]) / rate(logging_ingested_total[5m]) > 0.1
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "Elevated ingestion rejection rate"}
+      - alert: AuthFailuresSpike
+        expr: increase(logging_rejected_total{reason="invalid-token"}[5m]) > 50
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "Possible credential-stuffing or expired clients"}
+      - alert: CollectorDown
+        expr: up{job="alloy"} == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations: {summary: "Alloy collector unavailable; telemetry buffering at SDK"}

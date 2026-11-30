@@ -1,0 +1,37 @@
+# Production reference — NOT for laptop use. Documents required operators steps:
+# TLS termination (reverse proxy), external Postgres (Supabase), external S3,
+# secret manager injection, multiple api/worker replicas, HA backends, backups.
+# See docs/deployment/PRODUCTION_REFERENCE.md.
+name: logging-prod
+services:
+  api:
+    image: logging-api:${LOGGING_VERSION:-0.1.0}
+    deploy: {replicas: 3, resources: {limits: {cpus: "2.0", memory: 1G}}}
+    environment:
+      APP_ENV: production
+      HTTP_ADDR: ":8081"
+      DATABASE_URL: ${DATABASE_URL:?production DATABASE_URL required}
+      SSO_ISSUER: ${SSO_ISSUER:?required}
+      SSO_JWKS_URL: ${SSO_JWKS_URL:?required}
+      SSO_AUDIENCE: ${SSO_AUDIENCE:?required}
+      SSO_REQUIRED: "true"
+    networks: [logging-prod-net]
+    read_only: true
+    tmpfs: [/tmp]
+    user: "65532:65532"
+
+  worker:
+    image: logging-api:${LOGGING_VERSION:-0.1.0}
+    entrypoint: ["/srv/worker"]
+    deploy: {replicas: 2, resources: {limits: {cpus: "1.0", memory: 512M}}}
+    environment:
+      APP_ENV: production
+      DATABASE_URL: ${DATABASE_URL:?production DATABASE_URL required}
+    networks: [logging-prod-net]
+    read_only: true
+    tmpfs: [/tmp]
+    user: "65532:65532"
+
+networks:
+  logging-prod-net:
+    name: logging-prod-net

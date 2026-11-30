@@ -1,0 +1,13 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+scrape_configs:
+  - job_name: logging-api
+    static_configs: [{targets: ["api:8081"]}]
+  - job_name: prometheus
+    static_configs: [{targets: ["localhost:9090"]}]
+  - job_name: alloy
+    static_configs: [{targets: ["alloy:12345"]}]
+rule_files: ["/etc/prometheus/alerts.yaml"]
+alerting:
+  alertmanagers: [{static_configs: [{targets: ["alertmanager:9093"]}]}]

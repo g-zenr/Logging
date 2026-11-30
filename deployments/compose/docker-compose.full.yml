@@ -1,0 +1,40 @@
+# Full profile: observability + Mimir (multi-tenant metrics) + MinIO (S3 archival).
+# Run after core + observability compose files are up.
+name: logging
+services:
+  # S3-compatible storage for the full profile (local verification).
+  # Production reference may use MinIO (registry availability permitting) or any
+  # S3 API; see docs/deployment/PRODUCTION_REFERENCE.md.
+  s3mock:
+    image: adobe/s3mock:4.7.0
+    container_name: logging-s3mock
+    restart: unless-stopped
+    command: ["--s3mock.region=us-east-1"]
+    ports:
+      - "${S3_PORT:-3360}:9090"
+    volumes:
+      - logging-s3-data:/s3mockroot
+    networks: [logging-net]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:9090/favicon.ico || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+
+  mimir:
+    image: grafana/mimir:2.16.0
+    container_name: logging-mimir
+    restart: unless-stopped
+    command: ["-config.file=/etc/mimir/mimir.yaml"]
+    volumes:
+      - ../mimir/mimir.yaml:/etc/mimir/mimir.yaml:ro
+      - logging-mimir-data:/data
+    ports: ["${MIMIR_PORT:-3340}:9009"]
+    networks: [logging-net]
+
+networks:
+  logging-net:
+    name: logging-net
+volumes:
+  logging-s3-data: {name: logging-s3-data}
+  logging-mimir-data: {name: logging-mimir-data}

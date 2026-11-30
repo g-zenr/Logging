@@ -1,0 +1,31 @@
+{
+  "title": "Logging Platform Overview",
+  "uid": "logging-overview",
+  "tags": ["logging", "platform"],
+  "timezone": "utc",
+  "panels": [
+    {
+      "title": "Ingestion throughput by category",
+      "type": "timeseries",
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{"expr": "sum by (category) (rate(logging_ingested_total[5m]))"}]
+    },
+    {
+      "title": "Rejected events",
+      "type": "stat",
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{"expr": "sum by (reason) (logging_rejected_total)"}]
+    },
+    {
+      "title": "Error logs (Loki, scoped by tenant variable)",
+      "type": "logs",
+      "datasource": {"type": "loki", "uid": "loki"},
+      "targets": [{"expr": "{tenant=\"$tenant\"} |= \"ERROR\""}]
+    }
+  ],
+  "templating": {
+    "list": [
+      {"name": "tenant", "type": "constant", "query": "org001|erp|production", "label": "Tenant (server-scoped in prod)"}
+    ]
+  }
+}

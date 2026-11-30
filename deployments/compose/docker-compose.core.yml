@@ -1,0 +1,96 @@
+# Core profile: API + worker + PostgreSQL + migrations.
+# Project name `logging` isolates networks/volumes from SSO agent resources.
+name: logging
+services:
+  postgres:
+    image: postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
+    container_name: logging-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: logging
+      POSTGRES_USER: logging
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-logging}
+    ports:
+      - "${LOGGING_POSTGRES_PORT:-55433}:5432"
+    volumes:
+      - logging-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U logging"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks: [logging-net]
+    deploy:
+      resources:
+        limits: {cpus: "1.0", memory: 1G}
+
+  migrate:
+    image: golang:1.27-alpine
+    container_name: logging-migrate
+    depends_on:
+      postgres: {condition: service_healthy}
+    volumes:
+      - ../..:/app
+    working_dir: /app
+    environment:
+      DATABASE_URL: "postgres://logging:${POSTGRES_PASSWORD:-logging}@postgres:5432/logging?sslmode=disable"
+      DATABASE_MIGRATION_URL: "postgres://logging:${POSTGRES_PASSWORD:-logging}@postgres:5432/logging?sslmode=disable"
+      APP_ENV: ${APP_ENV:-development}
+    command: ["sh", "-c", "go run ./cmd/migrate -command up"]
+    networks: [logging-net]
+
+  api:
+    build:
+      context: ../..
+      dockerfile: deployments/docker/Dockerfile
+    image: logging-api:0.1.0
+    container_name: logging-api
+    restart: unless-stopped
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      HTTP_ADDR: ":8081"
+      DATABASE_URL: "postgres://logging:${POSTGRES_PASSWORD:-logging}@postgres:5432/logging?sslmode=disable"
+      DATABASE_MIGRATION_URL: "postgres://logging:${POSTGRES_PASSWORD:-logging}@postgres:5432/logging?sslmode=disable"
+      SSO_ISSUER: ${SSO_ISSUER:-}
+      SSO_JWKS_URL: ${SSO_JWKS_URL:-}
+      SSO_AUDIENCE: ${SSO_AUDIENCE:-}
+      SSO_REQUIRED: ${SSO_REQUIRED:-false}
+      TEST_AUTH_ENABLED: ${TEST_AUTH_ENABLED:-true}
+      TEST_AUTH_SECRET: ${TEST_AUTH_SECRET:-dev-only-secret}
+    ports:
+      - "${LOGGING_HTTP_PORT:-8081}:8081"
+    networks: [logging-net]
+    deploy:
+      resources:
+        limits: {cpus: "1.0", memory: 512M}
+    healthcheck:
+      test: ["CMD", "/srv/admin", "-command", "health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 25s
+
+  worker:
+    image: logging-api:0.1.0
+    container_name: logging-worker
+    restart: unless-stopped
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    entrypoint: ["/srv/worker"]
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      DATABASE_URL: "postgres://logging:${POSTGRES_PASSWORD:-logging}@postgres:5432/logging?sslmode=disable"
+    networks: [logging-net]
+    deploy:
+      resources:
+        limits: {cpus: "0.5", memory: 256M}
+
+networks:
+  logging-net:
+    name: logging-net
+volumes:
+  logging-pgdata:
+    name: logging-pgdata
+
