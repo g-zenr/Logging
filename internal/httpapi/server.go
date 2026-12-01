@@ -98,6 +98,7 @@ func (s *Server) Router() http.Handler {
 		r.Get("/retention/policies", s.listRetention)
 		r.Put("/retention/policies/{id}", s.putRetention)
 		r.Post("/retention/dry-run", s.retentionDryRun)
+		r.Post("/retention/execute", s.retentionExecute)
 		r.Post("/exports", s.createExport)
 		r.Get("/exports", s.listExports)
 		r.Get("/exports/{id}", s.getExport)
@@ -106,11 +107,24 @@ func (s *Server) Router() http.Handler {
 		r.Get("/delivery/dead-letters", s.listDeadLetters)
 		r.Post("/delivery/dead-letters/{id}/replay", s.replayDeadLetter)
 	})
-	// Authenticated telemetry ingestion (OTLP + Prometheus remote-write style).
-	// Gateway strips untrusted tenant headers and injects authoritative ones.
+	// Authenticated telemetry ingestion (OTLP): gateway-native per-tenant fanout.
 	r.Route("/otlp", func(r chi.Router) {
 		r.Use(s.authenticate)
 		r.HandleFunc("/*", s.telemetryProxy)
+	})
+	// Scoped telemetry query proxies (tenant-enforced, backends never direct).
+	r.Route("/v1/telemetry", func(r chi.Router) {
+		r.Use(s.authenticate)
+		r.Get("/loki/query", s.lokiQuery)
+		r.Get("/tempo/traces/{traceID}", s.tempoTrace)
+		r.Get("/mimir/query", s.mimirQuery)
+	})
+	// Backend-compatible proxy roots for Grafana (OAuth token forwarding).
+	r.Route("/proxy", func(r chi.Router) {
+		r.Use(s.authenticate)
+		r.HandleFunc("/loki/*", s.proxyLoki)
+		r.HandleFunc("/tempo/*", s.proxyTempo)
+		r.HandleFunc("/mimir/*", s.proxyMimir)
 	})
 	return r
 }

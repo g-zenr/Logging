@@ -6,6 +6,7 @@ package auth
 import (
 	"context"
 	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rsa"
 	"encoding/base64"
 	"encoding/json"
@@ -261,6 +262,12 @@ func (v *JWKSValidator) refresh(ctx context.Context) error {
 	return nil
 }
 
+// RefreshKeys reloads the JWKS (key rotation). Exported for health checks and
+// contract tests; production validation calls it lazily via keyFor.
+func (v *JWKSValidator) RefreshKeys(ctx context.Context) error {
+	return v.refresh(ctx)
+}
+
 func publicKey(k jwksKey) (any, error) {
 	switch k.Kty {
 	case "RSA":
@@ -278,12 +285,27 @@ func publicKey(k jwksKey) (any, error) {
 		}
 		return &rsa.PublicKey{N: new(big.Int).SetBytes(nb), E: e}, nil
 	case "EC":
+		var curve elliptic.Curve
+		switch k.Crv {
+		case "P-256":
+			curve = elliptic.P256()
+		case "P-384":
+			curve = elliptic.P384()
+		case "P-521":
+			curve = elliptic.P521()
+		default:
+			return nil, fmt.Errorf("unsupported EC curve %q", k.Crv)
+		}
 		xb, err1 := base64.RawURLEncoding.DecodeString(k.X)
 		yb, err2 := base64.RawURLEncoding.DecodeString(k.Y)
 		if err1 != nil || err2 != nil {
 			return nil, errors.New("bad EC key")
 		}
-		return &ecdsa.PublicKey{X: new(big.Int).SetBytes(xb), Y: new(big.Int).SetBytes(yb)}, nil
+		x, y := new(big.Int).SetBytes(xb), new(big.Int).SetBytes(yb)
+		if !curve.IsOnCurve(x, y) {
+			return nil, errors.New("EC key not on curve")
+		}
+		return &ecdsa.PublicKey{Curve: curve, X: x, Y: y}, nil
 	}
 	return nil, fmt.Errorf("unsupported kty %s", k.Kty)
 }

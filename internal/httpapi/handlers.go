@@ -3,7 +3,6 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -301,9 +300,15 @@ func (s *Server) replayDeadLetter(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"replayed": id})
 }
 
-// telemetryProxy authenticates, strips untrusted tenant headers, injects the
-// authoritative tenant, and forwards OTLP/HTTP to Alloy (internal network).
-// Without a configured Alloy backend it returns 202 (PG remains authoritative).
+// telemetryProxy: authenticated OTLP fanout with NATIVE per-scope tenants.
+//   /otlp/v1/logs    -> Loki OTLP   (X-Scope-OrgID: org-app-env)
+//   /otlp/v1/traces  -> Tempo OTLP   (X-Scope-OrgID: org-app-env)
+//   /otlp/v1/metrics -> Mimir OTLP   (X-Scope-OrgID: org-app-env, protobuf;
+//                                     Mimir's experimental JSON ingestion does
+//                                     not persist — SDKs must send protobuf)
+// Bytes are forwarded untouched; bearer tokens are never forwarded; untrusted
+// tenant headers are stripped and replaced with the scope-derived tenant.
+// Alloy remains responsible for infra/container logs and Prometheus scraping.
 func (s *Server) telemetryProxy(w http.ResponseWriter, r *http.Request) {
 	cl, _ := auth.FromContext(r.Context())
 	if !cl.HasPermission(auth.PermTelWrite) {
@@ -322,37 +327,80 @@ func (s *Server) telemetryProxy(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	r.Header.Del("X-Scope-Orgid")
-	r.Header.Del("X-Scope-OrgID")
-	tenant := fmt.Sprintf("%s|%s|%s", firstOr(cl.Orgs, "unknown"), firstOr(cl.Apps, "unknown"), firstOr(cl.Envs, "unknown"))
-	r.Header.Set("X-Scope-OrgID", tenant)
-	if s.Cfg.AlloyOTLPURL == "" {
-		writeJSON(w, 202, map[string]any{"accepted": true, "tenant": tenant, "note": "no Alloy backend configured"})
+	org, app, env := tenantScope(r, cl)
+	tenant := namespace.Scope{OrganizationID: org, ApplicationID: app, Environment: env}.TenantID()
+	if !s.Quotas.Allow("otlp:"+tenant) {
+		s.rejected.WithLabelValues("rate-limited").Inc()
+		httperr.TooMany(w, r, "telemetry rate limit exceeded")
 		return
 	}
-	target, err := url.Parse(s.Cfg.AlloyOTLPURL)
+	var target, path string
+	switch {
+	case strings.HasPrefix(r.URL.Path, "/otlp/v1/logs"):
+		target, path = s.Cfg.LokiURL, "/otlp/v1/logs"
+	case strings.HasPrefix(r.URL.Path, "/otlp/v1/traces"):
+		target, path = s.Cfg.TempoOTLPURL, "/v1/traces"
+	case strings.HasPrefix(r.URL.Path, "/otlp/v1/metrics"):
+		target, path = s.Cfg.MimirURL, "/otlp/v1/metrics"
+	default:
+		httperr.NotFound(w, r, "unknown telemetry signal (use /otlp/v1/{logs,traces,metrics})")
+		return
+	}
+	forwardOTLP(s, w, r, target, path, tenant)
+}
+
+// tenantScope derives the routing scope from verified identity, optionally
+// narrowed by explicit org/app/env params (subset of grants only — never
+// widened beyond the token).
+func tenantScope(r *http.Request, cl auth.Claims) (org, app, env string) {
+	org, app, env = firstOr(cl.Orgs, "unknown"), firstOr(cl.Apps, "unknown"), firstOr(cl.Envs, "unknown")
+	q := r.URL.Query()
+	if v := q.Get("organization_id"); v != "" && inList(cl.Orgs, v) {
+		org = v
+	}
+	if v := q.Get("application_id"); v != "" && inList(cl.Apps, v) {
+		app = v
+	}
+	if v := namespace.NormalizeEnv(q.Get("environment")); v != "" && (len(cl.Envs) == 0 || inList(cl.Envs, v)) {
+		env = v
+	}
+	return org, app, env
+}
+
+func inList(list []string, v string) bool {
+	for _, e := range list {
+		if e == v || e == "*" {
+			return true
+		}
+	}
+	return false
+}
+
+func forwardOTLP(s *Server, w http.ResponseWriter, r *http.Request, target, path, tenant string) {
+	if target == "" {
+		httperr.Write(w, r, http.StatusBadGateway, "telemetry backend unconfigured", "")
+		return
+	}
+	tu, err := url.Parse(target)
 	if err != nil {
 		httperr.Internal(w, r)
 		return
 	}
 	proxy := &httputil.ReverseProxy{
 		Director: func(req *http.Request) {
-			req.URL.Scheme = target.Scheme
-			req.URL.Host = target.Host
-			req.URL.Path = singleJoiningSlash(strings.TrimSuffix(r.URL.Path, "/"), "")
-			// /otlp/v1/logs -> /v1/logs
-			if p := strings.TrimPrefix(r.URL.Path, "/otlp"); p != "" {
-				req.URL.Path = p
-			} else {
-				req.URL.Path = "/"
-			}
-			req.URL.RawQuery = r.URL.RawQuery
-			req.Host = target.Host
+			req.URL.Scheme = tu.Scheme
+			req.URL.Host = tu.Host
+			req.URL.Path = path
+			req.URL.RawQuery = r.URL.Query().Encode()
+			req.Host = tu.Host
 			req.Header = r.Header.Clone()
 			req.Header.Del("Authorization") // never forward bearer tokens
+			req.Header.Del("X-Scope-Orgid")
+			req.Header.Del("X-Scope-OrgID")
 			req.Header.Set("X-Scope-OrgID", tenant)
 		},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
+			s.rejected.WithLabelValues("telemetry-backend-down").Inc()
 			httperr.Write(w, r, http.StatusBadGateway, "telemetry backend unavailable", err.Error())
 		},
 	}

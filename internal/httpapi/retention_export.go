@@ -1,8 +1,14 @@
 package httpapi
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"io"
 	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -10,7 +16,16 @@ import (
 	"github.com/g-zenr/Logging/internal/authorization"
 	"github.com/g-zenr/Logging/internal/httperr"
 	"github.com/g-zenr/Logging/internal/namespace"
+	"github.com/g-zenr/Logging/internal/redaction"
+	"github.com/g-zenr/Logging/internal/storage"
 )
+
+// exportDir holds fulfilled export files (local profile: tmpfs; production:
+// object storage — see PRODUCTION_REFERENCE).
+const exportDir = "/tmp/logging-exports"
+
+// exportTTL bounds how long a fulfilled export remains downloadable.
+const exportTTL = 24 * time.Hour
 
 // --- retention ---
 
@@ -148,28 +163,76 @@ func (s *Server) createExport(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) fulfillExport(id string) {
-	ctx, cancel := contextWithTimeout(60 * time.Second)
+	ctx, cancel := contextWithTimeout(120 * time.Second)
 	defer cancel()
 	var org, app, env, cat, format string
 	if err := s.DB.Pool.QueryRow(ctx, `SELECT organization_id, application_id, environment, category, format FROM logging.export_jobs WHERE id=$1`, id).Scan(&org, &app, &env, &cat, &format); err != nil {
 		return
 	}
+	mark := func(status string) {
+		_, _ = s.DB.Pool.Exec(ctx, `UPDATE logging.export_jobs SET status=$2 WHERE id=$1`, id, status)
+	}
 	table := map[string]string{"log": "logging.log_entries", "activity": "logging.activity_events", "audit": "logging.audit_events", "security": "logging.security_events", "business": "logging.business_events"}[cat]
 	if table == "" {
+		mark("failed")
 		return
 	}
-	rows, err := s.DB.Pool.Query(ctx, `SELECT event_id, occurred_at, message, attributes FROM `+table+` WHERE organization_id=$1 AND application_id=$2 AND ($3='' OR environment=$3) ORDER BY occurred_at DESC LIMIT 10000`, org, app, env)
+	mark("processing")
+	rows, err := s.DB.Pool.Query(ctx, `SELECT event_id, occurred_at, severity, event_type, message, actor_id, attributes FROM `+table+` WHERE organization_id=$1 AND application_id=$2 AND ($3='' OR environment=$3) ORDER BY occurred_at DESC LIMIT 10000`, org, app, env)
 	if err != nil {
+		mark("failed")
 		return
 	}
 	defer rows.Close()
-	var n int64
-	for rows.Next() {
-		n++
-		var a, b, c, d string
-		_ = rows.Scan(&a, &b, &c, &d)
+	if err := os.MkdirAll(exportDir, 0o700); err != nil {
+		mark("failed")
+		return
 	}
-	_, _ = s.DB.Pool.Exec(ctx, `UPDATE logging.export_jobs SET status='ready', row_count=$2, completed_at=now() WHERE id=$1`, id, n)
+	tmp, err := os.CreateTemp(exportDir, id+".*.tmp")
+	if err != nil {
+		mark("failed")
+		return
+	}
+	tmpName := tmp.Name()
+	h := sha256.New()
+	w := io.MultiWriter(tmp, h)
+	pol := redaction.DefaultPolicy()
+	var n int64
+	if format == "csv" {
+		_, _ = io.WriteString(w, "event_id,occurred_at,severity,event_type,message,actor_id,attributes\n")
+	}
+	for rows.Next() {
+		var eid, sev, etype, msg, actor, attrs string
+		var occ time.Time
+		if err := rows.Scan(&eid, &occ, &sev, &etype, &msg, &actor, &attrs); err != nil {
+			_, _ = s.DB.Pool.Exec(ctx, `UPDATE logging.export_jobs SET status='failed' WHERE id=$1`, id)
+			_ = tmp.Close()
+			_ = os.Remove(tmpName)
+			_ = rows.Err()
+			rows.Close()
+			return
+		}
+		occStr := occ.UTC().Format(time.RFC3339Nano)
+		// Export redaction: attributes sanitized, message control-stripped.
+		var am map[string]any
+		_ = json.Unmarshal([]byte(attrs), &am)
+		am = redaction.SanitizeMap(am, pol)
+		ab, _ := json.Marshal(am)
+		clean := redaction.SanitizeMap(map[string]any{"m": msg}, pol)["m"].(string)
+		if format == "csv" {
+			_, _ = io.WriteString(w, csvCell(eid)+","+csvCell(occStr)+","+csvCell(sev)+","+csvCell(etype)+","+csvCell(clean)+","+csvCell(actor)+","+csvCell(string(ab))+"\n")
+		} else {
+			rec, _ := json.Marshal(map[string]any{"event_id": eid, "occurred_at": occStr, "severity": sev, "event_type": etype, "message": clean, "actor_id": actor, "attributes": am})
+			_, _ = w.Write(append(rec, '\n'))
+		}
+		n++
+	}
+	_ = rows.Err()
+	_ = tmp.Close()
+	sum := hex.EncodeToString(h.Sum(nil))
+	final := filepath.Join(exportDir, id+"."+format)
+	_ = os.Rename(tmpName, final)
+	_, _ = s.DB.Pool.Exec(ctx, `UPDATE logging.export_jobs SET status='ready', row_count=$2, result_path=$3, checksum=$4, completed_at=now() WHERE id=$1`, id, n, final, sum)
 }
 
 func (s *Server) listExports(w http.ResponseWriter, r *http.Request) {
@@ -212,9 +275,21 @@ func (s *Server) getExport(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) downloadExport(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
-	var org, app, cat, format string
-	if err := s.DB.Pool.QueryRow(r.Context(), `SELECT organization_id, application_id, category, format FROM logging.export_jobs WHERE id=$1 AND status='ready'`, id).Scan(&org, &app, &cat, &format); err != nil {
-		httperr.NotFound(w, r, "export not ready")
+	var org, app, cat, format, status, resultPath, checksum string
+	var completedAt *time.Time
+	if err := s.DB.Pool.QueryRow(r.Context(), `SELECT organization_id, application_id, category, format, status, COALESCE(result_path,''), COALESCE(checksum,''), completed_at FROM logging.export_jobs WHERE id=$1`, id).Scan(&org, &app, &cat, &format, &status, &resultPath, &checksum, &completedAt); err != nil {
+		httperr.NotFound(w, r, "export not found")
+		return
+	}
+	if status != "ready" || completedAt == nil {
+		httperr.Write(w, r, http.StatusTooEarly, "Export Not Ready", "export is "+status)
+		return
+	}
+	// Expiry: fulfilled exports are downloadable for exportTTL.
+	if time.Since(*completedAt) > exportTTL {
+		_, _ = s.DB.Pool.Exec(r.Context(), `UPDATE logging.export_jobs SET status='expired' WHERE id=$1`, id)
+		_ = os.Remove(resultPath)
+		httperr.Write(w, r, http.StatusGone, "Export Expired", "fulfilled exports expire after 24h; request a new one")
 		return
 	}
 	perm := auth.PermLogsExport
@@ -228,34 +303,131 @@ func (s *Server) downloadExport(w http.ResponseWriter, r *http.Request) {
 		httperr.Forbidden(w, r, "denied")
 		return
 	}
-	// Stream bounded CSV/JSONL with formula-injection guard for CSV.
-	table := map[string]string{"log": "logging.log_entries", "activity": "logging.activity_events", "audit": "logging.audit_events", "security": "logging.security_events", "business": "logging.business_events"}[cat]
-	rows, err := s.DB.Pool.Query(r.Context(), `SELECT event_id, occurred_at, message FROM `+table+` WHERE organization_id=$1 AND application_id=$2 ORDER BY occurred_at DESC LIMIT 10000`, org, app)
-	if err != nil {
+	if !validExportPath(resultPath, id) {
 		httperr.Internal(w, r)
 		return
 	}
-	defer rows.Close()
-	if format == "csv" {
-		w.Header().Set("Content-Type", "text/csv")
-		w.Header().Set("Content-Disposition", "attachment; filename=\""+id+".csv\"")
-		_, _ = w.Write([]byte("event_id,occurred_at,message\n"))
-		for rows.Next() {
-			var a, b, c string
-			_ = rows.Scan(&a, &b, &c)
-			_, _ = w.Write([]byte(csvCell(a) + "," + csvCell(b) + "," + csvCell(c) + "\n"))
-		}
+	f, err := os.Open(resultPath)
+	if err != nil {
+		httperr.NotFound(w, r, "export file unavailable")
 		return
 	}
-	w.Header().Set("Content-Type", "application/x-ndjson")
-	for rows.Next() {
-		var a, b, c string
-		_ = rows.Scan(&a, &b, &c)
-		_ = json.NewEncoder(w).Encode(map[string]string{"event_id": a, "occurred_at": b, "message": c})
+	defer f.Close()
+	w.Header().Set("X-Checksum-Sha256", checksum)
+	if format == "csv" {
+		w.Header().Set("Content-Type", "text/csv")
+	} else {
+		w.Header().Set("Content-Type", "application/x-ndjson")
 	}
+	w.Header().Set("Content-Disposition", "attachment; filename=\""+id+"."+format+"\"")
+	_, _ = io.Copy(w, f)
 }
 
-// csvCell guards formula injection (=,+,-,@,tab,pipe prefixes).
+// validExportPath confines downloads to the export directory (no traversal).
+func validExportPath(p, id string) bool {
+	if p == "" {
+		return false
+	}
+	clean := filepath.Clean(p)
+	if filepath.Dir(clean) != filepath.Clean(exportDir) {
+		return false
+	}
+	base := filepath.Base(clean)
+	return strings.HasPrefix(base, id+".")
+}
+
+// retentionExecute performs scoped destructive deletion. Guards:
+// RETENTION_DESTRUCTIVE_ENABLED=true, non-production, explicit confirm,
+// no covering legal hold. Audit deletions are themselves audit-recorded.
+func (s *Server) retentionExecute(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		OrganizationID string `json:"organization_id"`
+		ApplicationID  string `json:"application_id"`
+		Environment    string `json:"environment"`
+		Category       string `json:"category"`
+		OlderThan      string `json:"older_than"`
+		Confirm        bool   `json:"confirm"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		httperr.BadRequest(w, r, "invalid JSON")
+		return
+	}
+	cl, err := authorization.Enforce(r.Context(), auth.PermAdmin, authorization.ScopeRequest{Org: req.OrganizationID, App: req.ApplicationID, Env: req.Environment}, "", s.SSO, bearerOf(r))
+	if err != nil {
+		httperr.Forbidden(w, r, "denied")
+		return
+	}
+	if !req.Confirm {
+		httperr.BadRequest(w, r, "confirm must be true for destructive execution")
+		return
+	}
+	if !s.Cfg.RetentionDestructive || s.Cfg.IsProduction() {
+		httperr.Forbidden(w, r, "destructive retention not enabled for this environment")
+		return
+	}
+	cutoff := time.Now().Add(-90 * 24 * time.Hour)
+	if req.OlderThan != "" {
+		t, err := time.Parse(time.RFC3339, req.OlderThan)
+		if err != nil {
+			httperr.BadRequest(w, r, "older_than must be RFC3339")
+			return
+		}
+		cutoff = t
+	}
+	table := map[string]string{"log": "logging.log_entries", "activity": "logging.activity_events", "audit": "logging.audit_events", "security": "logging.security_events", "business": "logging.business_events"}[req.Category]
+	if table == "" {
+		httperr.BadRequest(w, r, "unknown category")
+		return
+	}
+	ctx := r.Context()
+	var holds int64
+	_ = s.DB.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM logging.legal_holds WHERE organization_id=$1 AND active AND (application_id IN ($2,'*'))`, req.OrganizationID, req.ApplicationID).Scan(&holds)
+	if holds > 0 {
+		httperr.Write(w, r, http.StatusConflict, "Legal Hold", "active legal hold covers this scope; retention refused")
+		return
+	}
+	env := namespace.NormalizeEnv(req.Environment)
+	var deleted int64
+	for {
+		tx, err := s.DB.Pool.Begin(ctx)
+		if err != nil {
+			httperr.Internal(w, r)
+			return
+		}
+		if err := storage.WithScope(ctx, tx, req.OrganizationID, req.ApplicationID, env, cl.Subject); err != nil {
+			_ = tx.Rollback(ctx)
+			httperr.Internal(w, r)
+			return
+		}
+		if req.Category == "audit" {
+			_, _ = tx.Exec(ctx, `SELECT set_config('logging.allow_audit_mutation', 'on', true)`)
+		}
+		var batch int64
+		ct, err := tx.Exec(ctx, `WITH doomed AS (SELECT id FROM `+table+` WHERE organization_id=$1 AND application_id=$2 AND ($3='' OR environment=$3) AND occurred_at < $4 LIMIT 1000) DELETE FROM `+table+` USING doomed WHERE `+table+`.id = doomed.id`, req.OrganizationID, req.ApplicationID, env, cutoff)
+		if err != nil {
+			_ = tx.Rollback(ctx)
+			httperr.Internal(w, r)
+			return
+		}
+		batch = ct.RowsAffected()
+		if err := tx.Commit(ctx); err != nil {
+			httperr.Internal(w, r)
+			return
+		}
+		deleted += batch
+		if batch == 0 {
+			break
+		}
+		if deleted > 100000 {
+			break // bounded per call; repeat for more
+		}
+	}
+	// Self-audit the retention execution (append-only, non-recursive direct insert).
+	selfID := "ret-" + time.Now().UTC().Format("20060102T150405.000000000")
+	_, _ = s.DB.Pool.Exec(ctx, `INSERT INTO logging.audit_events(event_id, occurred_at, organization_id, application_id, environment, service, verified_producer, severity, event_type, message, actor_id, actor_type, resource_type, outcome, attributes, integrity_hash) VALUES($1, now(), $2, $3, $4, 'retention', $5, 'WARN', 'retention.executed', $6, $5, 'user', 'retention', 'success', $7, '')`,
+		selfID, req.OrganizationID, req.ApplicationID, env, cl.Subject, "retention executed", `{"category":"`+req.Category+`"}`)
+	writeJSON(w, 200, map[string]any{"deleted": deleted, "self_audit_event": selfID})
+}
 func csvCell(v string) string {
 	if v == "" {
 		return ""

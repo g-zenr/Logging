@@ -35,6 +35,7 @@ type Config struct {
 
 	LokiURL  string
 	TempoURL string
+	TempoOTLPURL string
 	MimirURL string
 
 	AlloyOTLPURL string
@@ -68,6 +69,7 @@ func Load() (*Config, error) {
 		SSOAuthorizeURL:  getenv("SSO_AUTHORIZE_URL", "http://localhost:8080/api/v1/authorize"),
 		LokiURL:          getenv("LOKI_URL", "http://localhost:3210"),
 		TempoURL:         getenv("TEMPO_URL", "http://localhost:3320"),
+		TempoOTLPURL:     getenv("TEMPO_OTLP_URL", "http://localhost:4321"),
 		MimirURL:         getenv("MIMIR_URL", "http://localhost:3340"),
 		AlloyOTLPURL:     getenv("ALLOY_OTLP_URL", "http://localhost:4318"),
 		S3Endpoint:       getenv("S3_ENDPOINT", "http://localhost:3360"),

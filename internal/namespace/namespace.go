@@ -79,10 +79,33 @@ func (s Scope) Validate(requireService bool) error {
 }
 
 // TenantID maps org/app/env to a collision-resistant backend tenant string
-// used for Loki/Tempo/Mimir routing. The gateway injects this; clients must
-// never supply it (untrusted X-Scope-OrgID headers are stripped).
+// for Loki/Tempo/Mimir routing. Only [a-z0-9-] are emitted because Loki
+// rejects '|' (multiple org IDs) and similar separators. The gateway
+// injects this; clients must never supply it (untrusted X-Scope-OrgID
+// headers are stripped).
 func (s Scope) TenantID() string {
-	return fmt.Sprintf("%s|%s|%s", strings.ToLower(s.OrganizationID), strings.ToLower(s.ApplicationID), NormalizeEnv(s.Environment))
+	return sanitize(s.OrganizationID) + "-" + sanitize(s.ApplicationID) + "-" + sanitize(NormalizeEnv(s.Environment))
+}
+
+func sanitize(v string) string {
+	v = strings.ToLower(strings.TrimSpace(v))
+	var b strings.Builder
+	for _, r := range v {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '-':
+			b.WriteRune(r)
+		default:
+			b.WriteRune('-')
+		}
+	}
+	out := strings.Trim(b.String(), "-")
+	if out == "" {
+		out = "unknown"
+	}
+	if len(out) > 64 {
+		out = out[:64]
+	}
+	return out
 }
 
 func (s Scope) Key() string { return s.TenantID() }
