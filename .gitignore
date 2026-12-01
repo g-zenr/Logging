@@ -1,5 +1,3 @@
-.env
-.env.local
 .env.*.local
 *.log
 bin/
@@ -9,3 +7,4 @@ node_modules/
 .DS_Store
 Thumbs.db
 
+config.bat

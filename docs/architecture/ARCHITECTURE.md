@@ -9,21 +9,22 @@ flowchart TD
     DMS[DMS and DAM] --> SDK
     AI[AI and n8n] --> SDK
     SSO --> SDK
-    SSO --> GATEWAY[Go Authenticated Logging Gateway :8081]
+    SSO --> GATEWAY[Go Authenticated Gateway :8081]
     SSO --> GRAFANA[Grafana :3101]
     SDK --> GATEWAY
     GATEWAY --> PG[(PostgreSQL logging schema)]
     PG --> WORKER[Outbox workers]
-    WORKER --> ARCHIVE[(S3/MinIO)]
-    GATEWAY --> ALLOY[Alloy OTLP :4317/:4318]
-    ALLOY --> LOKI[(Loki)]
-    ALLOY --> TEMPO[(Tempo)]
-    ALLOY --> PROM[(Prometheus)]
-    ALLOY --> MIMIR[(Mimir)]
+    WORKER --> ARCHIVE[(S3/S3Mock)]
+    GATEWAY -->|OTLP /v1/logs + tenant| LOKI[(Loki native tenants)]
+    GATEWAY -->|OTLP /v1/traces + tenant| TEMPO[(Tempo native tenants)]
+    GATEWAY -->|OTLP /v1/metrics + tenant| MIMIR[(Mimir native tenants)]
+    GATEWAY --> ALLOY[Alloy: infra logs + scrape only]
+    ALLOY --> PROM[(Prometheus operator metrics)]
     LOKI --> GRAFANA
     TEMPO --> GRAFANA
     PROM --> GRAFANA
     MIMIR --> GRAFANA
+    GATEWAY -->|/proxy/* tenant-enforced| GRAFANA
     GRAFANA --> ALERTS[Alertmanager]
 ```
 

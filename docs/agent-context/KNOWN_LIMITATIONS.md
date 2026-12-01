@@ -1,9 +1,9 @@
 # Known limitations (honest)
-- Remote Supabase: never attempted (no credentials) → Supabase connectivity UNVERIFIED.
-- SSO live integration: mock/fixture-tested only; JWKS values + authorize liveness BLOCKED on SSO dev.
-- Loki/Tempo/Mimir live push: configs written, not yet run (next: core profile up).
-- Grafana SSO OAuth: values pending; anonymous/local admin policy documented, not live-tested.
+- Remote Supabase: UNREACHABLE from here (DNS NXDOMAIN) + no credentials → UNVERIFIED; local postgres:17 used; schema is plain-SQL compatible.
+- SSO positive-path tokens + Grafana interactive login: BLOCKED on SSO-provisioned user/OAuth client (forbidden to self-provision); negative-path JWKS interop VERIFIED against live keys.
+- Tempo: /status/* drops connections and /ready flaps during single-node ring bootstrap; ingest/query data path VERIFIED.
+- Mimir OTLP JSON ingestion accepted-but-not-persisted (experimental); protobuf VERIFIED — SDKs must send protobuf for metrics.
 - Query cursor: limit-based paging implemented; opaque cursor format deferred.
-- Retention execution: dry-run only; destructive path gated and untested by design.
-- Perf numbers: not yet measured (laptop-safe workload TBD).
-- Python/TS SDKs: code-complete, runtime-tested only via examples (no CI yet).
+- Retention execution: verified locally only; destructive path refuses production + requires explicit confirm + legal-hold clearance.
+- Perf numbers: single-laptop probes (flood 631 rps accepted w/ 429 shedding; query p50 0.7ms); not a capacity claim.
+- govulncheck re-run incl. otlp-proto pending (local vuln-DB fetch timed out; CI runs it).

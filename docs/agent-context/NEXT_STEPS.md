@@ -1,9 +1,7 @@
-# Next steps (executable)
-1. `go run ./cmd/admin -command validate-onboarding -file deployments/onboarding-template.yaml` (needs yaml dep tidy in docker).
-2. CI workflows (.github/workflows) + gitleaks config + OpenAPI lint.
-3. Core compose up + API smoke (test-auth fixture, non-prod) + worker drain check.
-4. Observability compose up + config validation + Grafana login.
-5. E2E matrix tests/isolation (20 cases) + reliability chaos checklist.
-6. Reinspect SSO, wire live JWKS/authorize, record evidence.
-7. Perf smoke (p50/p95, ingestion rps) + resource notes.
-8. Final report + git push.
+# Next steps (executable, operator-owned where marked)
+1. [operator] Provision SSO test user + OAuth client; run Grafana interactive login; record evidence.
+2. [operator] Provide Supabase DATABASE_URL (verify-full) + run migrate + remote smoke; record.
+3. Push → review CI (backend/security/observability) results; pin Trivy SHA from log.
+4. Re-run govulncheck locally once network allows (or accept CI result).
+5. Opaque-cursor pagination; per-tenant `__tenant_id__` fanout follow-up (optional hardening).
+6. Retention execution drills per policy window.

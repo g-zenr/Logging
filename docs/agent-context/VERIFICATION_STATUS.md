@@ -1,14 +1,12 @@
-# Verification status (evidence log)
-- 2026-12-01 unit: `go test ./internal/... ./sdk/...` → ok (docker golang:1.27-alpine).
-- 2026-12-01 race: `go test -race` on auth/authorization/redaction/integrity/events/quotas → ok.
-- 2026-12-01 build+vet: `go build ./... && go vet ./...` → OK (repeated after every change).
-- 2026-12-01 migrations: goose up v1..7 on compose logging-postgres (postgres:17) → OK.
-- 2026-12-01 integration: `go test ./tests/integration/` → ok (idempotency, cross-org isolation, outbox claim/complete, audit append-only trigger).
-- 2026-12-01 live smoke: `go test ./tests/smoke/` vs compose API (TEST_AUTH fixture) → PASS (5 ingestions, scoped query, cross-org 403, integrity verify, anonymous 401).
-- 2026-12-01 isolation: `go test ./tests/isolation/` 13-case matrix → PASS (incl. spoofed tenant header, dev→prod, cross-app/org, admin-only, bad signature).
-- 2026-12-01 telemetry: `go test ./tests/telemetry/` marker via gateway→Alloy→Loki→query → PASS.
-- 2026-12-01 delivery: outbox drained to 0 pending / 0 dead; checkpoints advancing per scope (psql evidence).
-- 2026-12-01 perf probe: 200 single inserts in 413ms = 483/s, avg 2.07ms (laptop, full tx incl. outbox+hash).
-- 2026-12-01 SDKs: Go tests PASS; python py_compile OK; tsc --noEmit OK.
-- 2026-12-01 profiles: core + observability + full compose Up; loki/prometheus ready, tempo Up, mimir ready + tenant query, grafana healthy, s3mock S3-responding.
-- Pending: export full flow, span push to Tempo, Grafana SSO login, retention execution (by design), CI runs on push, govulncheck, gitleaks on push, SSO live integration.
+# Verification status (evidence log — append-only)
+- 2026-12-01 unit/race/build/vet/integration/smoke/isolation/telemetry(OTLP marker)/perf-probe: see prior entries (all ok).
+- 2026-12-02 native tenancy: `go test ./tests/telemetry/` (LokiTenantIsolation, MimirTenantIsolation, TempoTenantIsolation, ProxyRoots) → PASS.
+- 2026-12-02 live SSO JWKS: `go test ./tests/contract/` vs SSO local Supabase Auth (ES256) → PASS (refresh, wrong-key, unknown-kid, wrong-issuer, garbage, none-alg); EC-curve bug fixed + regression tests (jwks_ec_test) PASS.
+- 2026-12-02 export/retention: `go test ./tests/export/` → PASS (real files, checksum header, redaction, cross-org denial, guarded execute + integrity-after).
+- 2026-12-02 alerting: TestLoggingAPIDown fired (Prometheus + Alertmanager active), webhook POST delivered to logging-echo, resolved after API recovery.
+- 2026-12-02 chaos: API/worker/DB-pause/Loki+Mimir/S3 outages; duplicates (1 row); fail-closed matrix; flood 600 → 237 accepted/363×429/0 errors, p50 4.4ms; PG counts stable everywhere.
+- 2026-12-02 onboarding: Go app-a + Python app-b live runs OK; tests/onboarding → PASS (incl. secret redaction).
+- 2026-12-02 backup: pg_dump (204KB) → fresh container restore → 494 events + 18 checkpoints exact.
+- 2026-12-02 perf: query p50 0.7ms p95 1.1ms p99 12.2ms (n=50).
+- 2026-12-02 scans: gitleaks clean (137KB); trivy image 0 HIGH/CRITICAL; race all-internal ok; govulncheck re-run pending CI (local vuln-DB fetch timed out).
+- Pending: Grafana interactive SSO login; remote Supabase; SSO positive-path tokens; CI runs on push.

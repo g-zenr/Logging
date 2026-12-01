@@ -1,16 +1,16 @@
-# Telemetry routing
-App → (Bearer OTLP) → Logging gateway `/otlp/*` (auth + scope, strip+inject
-`X-Scope-OrgID: org|app|env`, never forwards the bearer token) → Alloy
-(batch, memory-bounded queues) → Loki (auth_enabled, per-tenant overrides),
-Tempo (multitenancy), Mimir/Prometheus (remote-write).
-Current fanout: Alloy lands telemetry in the `logging-system` tenant with
-per-scope stream labels; gateway scope enforcement is the authorization
-boundary (verified by marker test + spoof-header rejection). Next step:
-per-tenant `__tenant_id__` fanout or per-scope Alloy endpoints for hard Loki
-tenant separation — then re-run the isolation matrix against Loki/Tempo/Mimir
-direct query paths.
-Grafana data sources proxy with server-side tenant headers.
-Low-cardinality discipline: no user/event/request/trace IDs as index labels.
-Trace correlation: W3C traceparent → trace_id in PG rows + Loki derived field →
-Tempo link. Backend ports are host-bound for laptop dev only; production
-reference exposes only the gateway + Grafana.
+# Telemetry routing (as-built 2026-12-02)
+App → (Bearer OTLP) → Logging gateway `/otlp/*` (auth + perms + OTLP quotas,
+strip+inject `X-Scope-OrgID: org-app-env` (sanitized [a-z0-9-]; Loki rejects
+`|`), bearer never forwarded):
+- `/otlp/v1/logs` → Loki OTLP (`LOKI_URL/otlp/v1/logs`), native tenant.
+- `/otlp/v1/traces` → Tempo OTLP (`TEMPO_OTLP_URL/v1/traces`, container :4318), native tenant.
+- `/otlp/v1/metrics` → Mimir OTLP (protobuf only; JSON accepted-but-dropped by Mimir).
+Unknown signals → 404. Backend down → 502 (PG REST path unaffected).
+Reads (all token-scoped, tenant-enforced):
+- `/v1/telemetry/loki/query|tempo/traces/{id}|mimir/query` (explicit org/app/env, JSON clients).
+- `/proxy/{loki,tempo,mimir}/*` (Grafana-facing, scope from token + subset override, read-path allowlists, admin/mutation paths denied).
+Alloy: infra/container logs + Prometheus scraping only (no longer in app path).
+Grafana datasources point at `/proxy/*` with OAuth token forwarding; anonymous off.
+Low-cardinality discipline kept; W3C traceparent propagated as span attribute;
+trace_id recorded on PG rows for log↔trace correlation.
+Backend ports localhost-bound (laptop dev); prod reference exposes gateway + Grafana only.
