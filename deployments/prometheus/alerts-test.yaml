@@ -1,0 +1,12 @@
+# TEST-ONLY alert rules for local firing verification (route to echo receiver).
+# These duplicate production conditions with a routing label; they are not
+# paged anywhere external. Remove from production deployments.
+groups:
+  - name: logging-test-firing
+    interval: 15s
+    rules:
+      - alert: TestLoggingAPIDown
+        expr: up{job="logging-api"} == 0
+        for: 1m
+        labels: {severity: test, test_receiver: echo}
+        annotations: {summary: "TEST: Logging API down (local verification)"}

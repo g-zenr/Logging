@@ -1,17 +1,25 @@
 apiVersion: 1
+# All telemetry access goes through the Logging gateway proxy roots, which
+# enforce org/app/env scope from the caller's token and inject the native
+# backend tenant. Raw backends are never exposed to browsers.
+# OAuth identity forwarding: Grafana forwards the user's SSO (Supabase Auth)
+# access token; the gateway validates it like any other API credential.
 datasources:
   - name: Prometheus
     type: prometheus
     access: proxy
-    url: http://prometheus:9090
+    url: http://api:8081/proxy/mimir
     isDefault: true
-    jsonData: {timeInterval: 15s}
+    jsonData:
+      timeInterval: 15s
+      oauthPassThru: true
   - name: Loki
     type: loki
     access: proxy
-    url: http://loki:3100
+    url: http://api:8081/proxy/loki
     jsonData:
       maxLines: 1000
+      oauthPassThru: true
       derivedFields:
         - datasourceUid: tempo
           matcherRegex: '"trace_id":"([a-f0-9]+)"'
@@ -20,16 +28,11 @@ datasources:
   - name: Tempo
     type: tempo
     access: proxy
-    url: http://tempo:3200
+    url: http://api:8081/proxy/tempo
     jsonData:
+      oauthPassThru: true
       tracesToLogsV2:
         datasourceUid: loki
         filterByTraceID: true
         tags: [{key: service, value: service}]
       tracesToMetrics: {datasourceUid: prometheus}
-  - name: Mimir
-    type: prometheus
-    access: proxy
-    url: http://mimir:9009/prometheus
-    jsonData: {timeInterval: 15s, httpHeaderName1: X-Scope-OrgID}
-    secureJsonData: {httpHeaderValue1: logging-system}

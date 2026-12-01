@@ -1,0 +1,2 @@
+# Per-tenant overrides (must match Tempo runtime-config schema).
+overrides:

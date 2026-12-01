@@ -29,7 +29,7 @@ services:
     volumes:
       - ../mimir/mimir.yaml:/etc/mimir/mimir.yaml:ro
       - logging-mimir-data:/data
-    ports: ["${MIMIR_PORT:-3340}:9009"]
+    ports: ["127.0.0.1:${MIMIR_PORT:-3340}:9009"]
     networks: [logging-net]
 
 networks:

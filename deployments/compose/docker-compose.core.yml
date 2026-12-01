@@ -11,7 +11,7 @@ services:
       POSTGRES_USER: logging
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-logging}
     ports:
-      - "${LOGGING_POSTGRES_PORT:-55433}:5432"
+      - "127.0.0.1:${LOGGING_POSTGRES_PORT:-55433}:5432"
     volumes:
       - logging-pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -46,6 +46,8 @@ services:
     image: logging-api:0.1.0
     container_name: logging-api
     restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
     depends_on:
       migrate: {condition: service_completed_successfully}
     environment:
@@ -59,8 +61,9 @@ services:
       SSO_REQUIRED: ${SSO_REQUIRED:-false}
       TEST_AUTH_ENABLED: ${TEST_AUTH_ENABLED:-true}
       TEST_AUTH_SECRET: ${TEST_AUTH_SECRET:-dev-only-secret}
+      RETENTION_DESTRUCTIVE_ENABLED: ${RETENTION_DESTRUCTIVE_ENABLED:-true}
     ports:
-      - "${LOGGING_HTTP_PORT:-8081}:8081"
+      - "127.0.0.1:${LOGGING_HTTP_PORT:-8081}:8081"
     networks: [logging-net]
     deploy:
       resources:
@@ -76,12 +79,15 @@ services:
     image: logging-api:0.1.0
     container_name: logging-worker
     restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
     depends_on:
       migrate: {condition: service_completed_successfully}
     entrypoint: ["/srv/worker"]
     environment:
       APP_ENV: ${APP_ENV:-development}
       DATABASE_URL: "postgres://logging:${POSTGRES_PASSWORD:-logging}@postgres:5432/logging?sslmode=disable"
+      RETENTION_DESTRUCTIVE_ENABLED: ${RETENTION_DESTRUCTIVE_ENABLED:-true}
     networks: [logging-net]
     deploy:
       resources:
